@@ -1,0 +1,10 @@
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+*.asm
+*.cod
+a.out
+build/
+out/
