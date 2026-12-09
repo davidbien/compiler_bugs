@@ -2,13 +2,15 @@
 //  its declaration ( [stmt.dcl]/4 ). MSVC does not, where the static is of an aggregate type and is initialised by
 //  aggregate initialisation - { }, { values }, = { ... }, ( values ), an array's { }. Each form below is a function
 //  holding a static of that form; the first call's initialisation throws, the second call is made on a thread of its
-//  own and watched. A form whose second call has not returned after two seconds is reported HUNG.
+//  own and watched. A form whose second call has not returned after two seconds is reported HUNG; one whose second
+//  call returned without initialising the static ( no allocation, no constructor run ) is reported SKIPPED - what
+//  /Zc:threadSafeInit- does with the same forms.
 //
 // Two ways to make the initialisation throw:
 //  - "alloc": a member which allocates ( std::map, std::string ... ), and operator new throwing std::bad_alloc once;
 //  - "ctor": a member whose default constructor throws once ( no allocation at all ).
 //
-// Exit status: 0 where every form returned, 1 where any form hung.
+// Exit status: 0 where every form was initialised again, 1 where any form hung or was skipped.
 
 #include <atomic>
 #include <chrono>
@@ -24,10 +26,12 @@
 
 // ---- the throwing operator new: the n-th allocation from now throws ( 0: none ) ----
 static std::atomic< int > g_nNewThrowsAt{ 0 };
+static std::atomic< int > g_nNew{ 0 }; // allocations made: the second call initialised the static if it made any
 void * operator new( std::size_t _n )
 {
   if ( g_nNewThrowsAt.load() > 0 && g_nNewThrowsAt.fetch_sub( 1 ) == 1 )
     throw std::bad_alloc();
+  ++g_nNew;
   void * pv = std::malloc( _n ? _n : 1 );
   if ( !pv )
     throw std::bad_alloc();
@@ -38,11 +42,13 @@ void operator delete( void * _pv, std::size_t ) noexcept { std::free( _pv ); }
 
 // ---- a member whose default constructor throws while g_fCtorThrows is set ----
 static std::atomic< bool > g_fCtorThrows{ false };
+static std::atomic< int > g_nThrowers{ 0 }; // constructors run: the second call initialised the static if it ran any
 struct Thrower
 {
   int m_n = 0;
   Thrower()
   {
+    ++g_nThrowers;
     if ( g_fCtorThrows.exchange( false ) )
       throw 1;
   }
@@ -90,6 +96,7 @@ CtorIntThrower & FCtorIntThrowerBraceValue() { static CtorIntThrower s{ 1 }; ret
 
 enum class Way { Alloc, Ctor };
 static bool g_fAnyHung = false;
+static bool g_fAnySkipped = false;
 
 // Calls _f once with its initialisation made to throw, then again on a thread of its own, and reports.
 template < class F >
@@ -112,19 +119,31 @@ void Try( const char * _pszForm, Way _way, int _nAllocation, F _f )
   g_fCtorThrows  = false;
 
   auto pfDone = std::make_shared< std::atomic< bool > >( false ); // the thread may outlive this call
-  std::thread t( [ pfDone, _f ] { _f(); *pfDone = true; } );
+  auto pfBuilt = std::make_shared< std::atomic< bool > >( false );
+  std::thread t( [ pfDone, pfBuilt, _way, _f ]
+  {
+    std::atomic< int > & rn = Way::Alloc == _way ? g_nNew : g_nThrowers;
+    const int nBefore = rn;
+    _f();
+    *pfBuilt = rn != nBefore;
+    *pfDone = true;
+  } );
   for ( int n = 0; n < 200 && !*pfDone; ++n )
     std::this_thread::sleep_for( std::chrono::milliseconds( 10 ) );
   const bool fDone = *pfDone;
   if ( fDone )
+  {
     t.join();
+    if ( !*pfBuilt )
+      g_fAnySkipped = true;
+  }
   else
   {
     t.detach(); // blocked for good on the static's guard
     g_fAnyHung = true;
   }
   std::printf( "%-52s %-6s first call: %-9s second call: %s\n", _pszForm, Way::Alloc == _way ? "alloc" : "ctor",
-               fThrew ? "threw" : "NO THROW", fDone ? "returned" : "HUNG" );
+               fThrew ? "threw" : "NO THROW", !fDone ? "HUNG" : *pfBuilt ? "initialised again" : "SKIPPED" );
   std::fflush( stdout );
 }
 
@@ -160,8 +179,9 @@ int main()
   Try( "static AggThrower a[ 2 ] = {};", Way::Ctor, 0, [] { (void)FAggThrowerArrayCopyList()->m_t.m_n; } );
   Try( "static AggIntThrower s = AggIntThrower{ 1 };", Way::Ctor, 0, [] { (void)FAggIntThrowerCopyBraceValue().m_n; } );
   Try( "static CtorIntThrower s{ 1 };", Way::Ctor, 0, [] { (void)FCtorIntThrowerBraceValue().m_n; } );
-  std::printf( "%s\n", g_fAnyHung ? "A static whose initialisation threw was not initialised again: see HUNG above."
-                                  : "Every static whose initialisation threw was initialised again." );
+  const bool fAny = g_fAnyHung || g_fAnySkipped;
+  std::printf( "%s\n", fAny ? "A static whose initialisation threw was not initialised again: see HUNG or SKIPPED above."
+                            : "Every static whose initialisation threw was initialised again." );
   std::fflush( stdout );
-  std::_Exit( g_fAnyHung ? 1 : 0 ); // not exit(): a thread blocked on a guard is still there
+  std::_Exit( fAny ? 1 : 0 ); // not exit(): a thread blocked on a guard is still there
 }
