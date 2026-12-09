@@ -24,4 +24,4 @@ Each README says:
 
 | Directory | Compiler | Summary | Reported |
 | --- | --- | --- | --- |
-| `msvc/static-aggregate-brace-init-throw/` | MSVC 19.16 - 19.52 | A function-local static of aggregate type, aggregate-initialised ( `T s{}`, `T s = { ... }`, ... ), whose initialisation throws is never retried: the next call hangs | not yet |
+| `msvc/static-aggregate-brace-init-throw/` | MSVC 19.16 - 19.52 | A function-local static of aggregate type, aggregate-initialised ( `T s{}`, `T s = { ... }`, ... ), whose initialisation throws is never retried: the next call hangs | [Developer Community 11192754](https://developercommunity.visualstudio.com/t/MSVC-C-function-local-aggregate-static/11192754), 9 Dec 2026 |

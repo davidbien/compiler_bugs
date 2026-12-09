@@ -252,4 +252,5 @@ constructor threw was skipped on the next call, not hung - the same rule broken 
 
 ## Reported
 
-Not yet.
+To Microsoft on Visual Studio Developer Community, 9 Dec 2026: https://developercommunity.visualstudio.com/t/MSVC-C-function-local-aggregate-static/11192754
+( ticket 11192754 ). No earlier report of it was found there.
